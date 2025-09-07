@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2D Dark Maze Game</title>
+    <style>
+        body {
+            background-color: #0d1117;
+            color: #c9d1d9;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        h1 {
+            color: #58a6ff;
+            margin-bottom: 20px;
+        }
+
+        #game-container {
+            border: 2px solid #30363d;
+            background-color: #0d1117;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+        }
+
+        canvas {
+            display: block;
+        }
+
+        #info-panel {
+            margin-top: 20px;
+            text-align: center;
+            font-size: 1.2em;
+        }
+
+        #message {
+            margin-top: 10px;
+            font-weight: bold;
+            color: #fa8231;
+        }
+
+        .win-message {
+            color: #2ea043;
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+    </style>
+</head>
+<body>
+
+    <h1>The Dark Maze</h1>
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+    </div>
+    <div id="info-panel">
+        <div id="message">Use Arrow keys or WASD to move. Find the exit!</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const messageDiv = document.getElementById('message');
+
+        const TILE_SIZE = 20;
+        const LIGHT_RADIUS = 3; // Tiles
+        const REVEAL_DURATION = 2000; // ms
+        const REVEAL_LIMIT = 2; // Can use reveal tiles this many times
+        
+        // Calculate maze size based on screen dimensions
+        const MAZE_WIDTH = Math.floor((window.innerWidth * 0.9) / TILE_SIZE);
+        const MAZE_HEIGHT = Math.floor((window.innerHeight * 0.7) / TILE_SIZE);
+        
+        let maze = [];
+        let player = { x: 0, y: 0, targetX: 0, targetY: 0 };
+        let exit = { x: 0, y: 0 };
+        let revealTiles = [];
+        let revealCount = 0;
+        let revealTimeout = null;
+        let fullReveal = false;
+        
+        let playerSpeed = 0.1; // Slower speed for smoother movement
+        let isMoving = false;
+        let animationFrameId = null;
+
+        canvas.width = MAZE_WIDTH * TILE_SIZE;
+        canvas.height = MAZE_HEIGHT * TILE_SIZE;
+
+        function generateMaze() {
+            // Prim's Algorithm
+            maze = Array.from({ length: MAZE_HEIGHT }, () => Array(MAZE_WIDTH).fill('#'));
+
+            const walls = [];
+            const startX = 1;
+            const startY = MAZE_HEIGHT - 2;
+            
+            player.x = startX;
+            player.y = startY;
+            player.targetX = startX;
+            player.targetY = startY;
+
+            maze[startY][startX] = ' ';
+            
+            // Add initial walls around the start point
+            if (startX > 1) walls.push([startX - 2, startY, startX - 1, startY]);
+            if (startX < MAZE_WIDTH - 2) walls.push([startX + 2, startY, startX + 1, startY]);
+            if (startY > 1) walls.push([startX, startY - 2, startX, startY - 1]);
+            if (startY < MAZE_HEIGHT - 2) walls.push([startX, startY + 2, startX, startY + 1]);
+
+            while (walls.length > 0) {
+                const randomWallIndex = Math.floor(Math.random() * walls.length);
+                const [nx, ny, wx, wy] = walls.splice(randomWallIndex, 1)[0];
+
+                if (maze[ny][nx] === '#') {
+                    maze[ny][nx] = ' ';
+                    maze[wy][wx] = ' ';
+
+                    if (nx > 1 && maze[ny][nx - 2] === '#') walls.push([nx - 2, ny, nx - 1, ny]);
+                    if (nx < MAZE_WIDTH - 2 && maze[ny][nx + 2] === '#') walls.push([nx + 2, ny, nx + 1, ny]);
+                    if (ny > 1 && maze[ny - 2][nx] === '#') walls.push([nx, ny - 2, nx, ny - 1]);
+                    if (ny < MAZE_HEIGHT - 2 && maze[ny + 2][nx] === '#') walls.push([nx, ny + 2, nx, ny + 1]);
+                }
+            }
+            
+            // Place exit and reveal tiles
+            exit.x = MAZE_WIDTH - 2;
+            exit.y = 1;
+            maze[exit.y][exit.x] = ' ';
+
+            revealTiles = [];
+            revealCount = 0;
+            const numRevealTiles = Math.min(3, Math.floor((MAZE_WIDTH * MAZE_HEIGHT) / 400));
+            for (let i = 0; i < numRevealTiles; i++) {
+                let rx, ry;
+                do {
+                    rx = Math.floor(Math.random() * (MAZE_WIDTH / 2)) * 2 + 1;
+                    ry = Math.floor(Math.random() * (MAZE_HEIGHT / 2)) * 2 + 1;
+                } while ((rx === player.x && ry === player.y) || (rx === exit.x && ry === exit.y) || maze[ry][rx] === '#' || isRevealTile(rx, ry));
+                revealTiles.push({ x: rx, y: ry, used: false });
+            }
+        }
+
+        function isWall(x, y) {
+            if (x < 0 || x >= MAZE_WIDTH || y < 0 || y >= MAZE_HEIGHT) {
+                return true;
+            }
+            return maze[y][x] === '#';
+        }
+
+        function isExit(x, y) {
+            return x === exit.x && y === exit.y;
+        }
+
+        function isRevealTile(x, y) {
+            return revealTiles.some(tile => tile.x === x && tile.y === y && !tile.used);
+        }
+        
+        function drawMaze() {
+            ctx.fillStyle = '#0d1117';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            for (let y = 0; y < MAZE_HEIGHT; y++) {
+                for (let x = 0; x < MAZE_WIDTH; x++) {
+                    const isVisible = fullReveal || (Math.abs(x - player.x) <= LIGHT_RADIUS && Math.abs(y - player.y) <= LIGHT_RADIUS);
+
+                    if (isVisible) {
+                        if (isWall(x, y)) {
+                            ctx.fillStyle = '#30363d';
+                        } else if (isExit(x, y)) {
+                            ctx.fillStyle = '#2ea043';
+                        } else if (revealTiles.some(tile => tile.x === x && tile.y === y && !tile.used)) {
+                            ctx.fillStyle = '#fa8231';
+                        } else {
+                            ctx.fillStyle = '#161b22';
+                        }
+                    } else {
+                        ctx.fillStyle = '#0d1117';
+                    }
+                    ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+                }
+            }
+        }
+
+        function drawPlayer() {
+            ctx.fillStyle = '#58a6ff';
+            ctx.beginPath();
+            ctx.arc(player.x * TILE_SIZE + TILE_SIZE / 2, player.y * TILE_SIZE + TILE_SIZE / 2, TILE_SIZE / 2 - 2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function movePlayer(dx, dy) {
+            if (isMoving) return;
+            
+            const newTargetX = player.targetX + dx;
+            const newTargetY = player.targetY + dy;
+
+            if (isWall(newTargetX, newTargetY)) {
+                return;
+            }
+            
+            player.targetX = newTargetX;
+            player.targetY = newTargetY;
+            isMoving = true;
+        }
+
+        function updateGame() {
+            if (isMoving) {
+                const dx = player.targetX - player.x;
+                const dy = player.targetY - player.y;
+                
+                if (Math.abs(dx) < playerSpeed && Math.abs(dy) < playerSpeed) {
+                    player.x = player.targetX;
+                    player.y = player.targetY;
+                    isMoving = false;
+                    checkTile();
+                } else {
+                    player.x += Math.sign(dx) * playerSpeed;
+                    player.y += Math.sign(dy) * playerSpeed;
+                }
+            }
+            drawGame();
+            animationFrameId = requestAnimationFrame(updateGame);
+        }
+
+        function checkTile() {
+            if (isExit(player.x, player.y)) {
+                endGame(true);
+            } else if (isRevealTile(player.x, player.y) && revealCount < REVEAL_LIMIT) {
+                activateReveal();
+            }
+        }
+
+        function activateReveal() {
+            revealCount++;
+            fullReveal = true;
+            drawGame();
+            clearTimeout(revealTimeout);
+            messageDiv.textContent = `Maze revealed! Uses left: ${REVEAL_LIMIT - revealCount}`;
+            revealTimeout = setTimeout(() => {
+                fullReveal = false;
+                messageDiv.textContent = "Darkness returns...";
+                drawGame();
+            }, REVEAL_DURATION);
+            
+            const usedTile = revealTiles.find(tile => tile.x === Math.round(player.x) && tile.y === Math.round(player.y));
+            if (usedTile) {
+                usedTile.used = true;
+            }
+        }
+
+        function endGame(isWin) {
+            if (isWin) {
+                messageDiv.textContent = "You Win! 🎉";
+                messageDiv.classList.add('win-message');
+            }
+            document.removeEventListener('keydown', handleKeyDown);
+            cancelAnimationFrame(animationFrameId);
+        }
+
+        function handleKeyDown(event) {
+            const key = event.key.toLowerCase();
+            switch (key) {
+                case 'arrowup':
+                case 'w':
+                    movePlayer(0, -1);
+                    break;
+                case 'arrowdown':
+                case 's':
+                    movePlayer(0, 1);
+                    break;
+                case 'arrowleft':
+                case 'a':
+                    movePlayer(-1, 0);
+                    break;
+                case 'arrowright':
+                case 'd':
+                    movePlayer(1, 0);
+                    break;
+            }
+        }
+
+        function drawGame() {
+            drawMaze();
+            drawPlayer();
+        }
+
+        // Initialize the game
+        function initializeGame() {
+            generateMaze();
+            document.addEventListener('keydown', handleKeyDown);
+            animationFrameId = requestAnimationFrame(updateGame);
+        }
+        
+        initializeGame();
+
+    </script>
+</body>
+</html>
